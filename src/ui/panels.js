@@ -153,6 +153,7 @@ function openHelp() {
         h('li', {}, h('strong', {}, 'Lay out: '), 'In the Build tab, draw rooms (drag a rectangle) or walls (click-click). Rooms define floors, ceilings and default wall finishes; walls are shared and split automatically at junctions.'),
         h('li', {}, h('strong', {}, 'Openings: '), 'Choose a door or window style, then click a wall. Drag it along the wall; flip the swing in the properties panel.'),
         h('li', {}, h('strong', {}, 'Furnish: '), 'Pick an item and click on the plan (or drag it in). Items snap to nearby walls. Drag the round handle to rotate.'),
+        h('li', {}, h('strong', {}, 'Move several things: '), 'Drag a rectangle over part of the plan, then drag the selection. Walls whose corners are all selected move as a block; walls with one corner inside stretch, and attached rooms follow.'),
         h('li', {}, h('strong', {}, 'Style: '), 'Apply a whole-home style in the Styles tab, then fine-tune: select a room/wall/item (in 2D or by clicking in 3D) and click a finish swatch in the properties panel.'),
         h('li', {}, h('strong', {}, 'Your own tiles: '), 'Materials tab → “Tile from photo”. Drag the 4 corners onto one tile, enter its real size and choose a repeat pattern.'),
         h('li', {}, h('strong', {}, 'Light: '), 'Use the 3D toolbar to switch Day / Sunset / Overcast / Night, set the bulb colour temperature (warm ↔ cool) and compare all lighting at once.'),
@@ -161,13 +162,19 @@ function openHelp() {
       h('table', { class: 'keys' },
         row('V W B P D N', 'Select · Wall · Room · Polygon room · Door · Window'),
         row('Esc / Enter / double-click', 'Finish a wall chain or polygon'),
+        row('Shift (while drawing)', 'Lock the wall to 45° steps'),
+        row('Drag on empty space', 'Rubber-band select'),
+        row('Shift+click', 'Add / remove from the selection'),
+        row('Ctrl+A', 'Select everything'),
+        row('Shift+drag (selection)', 'Move on one axis only'),
         row('Alt (hold)', 'Disable snapping'),
         row('Delete', 'Delete selection'),
         row('R / Q / E', 'Rotate item 90° / −15° / +15°'),
         row('Arrows (+Shift)', 'Nudge item 1 cm (10 cm)'),
         row('Ctrl+D / Ctrl+drag', 'Duplicate item'),
         row('Ctrl+Z / Ctrl+Y', 'Undo / redo'),
-        row('Wheel / drag empty space', 'Zoom / pan the plan'),
+        row('Wheel', 'Zoom the plan'),
+        row('Middle / right drag, Space+drag', 'Pan the plan'),
         row('F', 'Fit plan to view'),
         row('Walk: WASD, Shift, Q/E', 'Move, run, turn'),
       ),
@@ -363,7 +370,8 @@ function renderProps() {
   const sel = store.selection;
   const obj = store.selected();
   let body;
-  if (!obj) body = planProps();
+  if (store.hasMultiSelection()) body = multiProps();
+  else if (!obj) body = planProps();
   else if (sel.type === 'room') body = roomProps(obj, sel);
   else if (sel.type === 'wall') body = wallProps(obj, sel);
   else if (sel.type === 'opening') body = openingProps(obj);
@@ -377,6 +385,35 @@ let liveT;
 function renderPropsLive() {
   clearTimeout(liveT);
   liveT = setTimeout(renderProps, 150);
+}
+
+function multiProps() {
+  const m = store.multi;
+  const items = m.items.map((id) => store.find('item', id)).filter(Boolean);
+  const parts = [
+    [items.length, items.length === 1 ? 'item' : 'items'],
+    [m.walls.length, m.walls.length === 1 ? 'wall' : 'walls'],
+    [m.rooms.length, m.rooms.length === 1 ? 'room' : 'rooms'],
+    [m.openings.length, m.openings.length === 1 ? 'door / window' : 'doors & windows'],
+    [m.verts.length, m.verts.length === 1 ? 'corner' : 'corners'],
+  ].filter(([n]) => n);
+  const partialWalls = store.plan.walls.filter((w) => !m.walls.includes(w.id) && (store.isVertSelected(w.a) !== store.isVertSelected(w.b))).length;
+  return h('div', {},
+    header('Selection', parts.map(([n, l]) => `${n} ${l}`).join(' · ') || 'Nothing selected'),
+    h('p', { class: 'muted small' }, 'Drag any selected thing to move the whole selection. Walls with both corners selected move; walls with one selected corner stretch, and rooms follow the corners they share.'),
+    partialWalls ? h('p', { class: 'muted small' }, `${partialWalls} wall${partialWalls === 1 ? '' : 's'} will stretch.`) : null,
+    h('div', { class: 'row gap wrap' },
+      items.length ? h('button', { class: 'btn small', onclick: () => store.update(() => items.forEach((it) => (it.rot = (it.rot + 90) % 360)), 'rotate') }, '⟳ Rotate items 90°') : null,
+      items.length ? h('button', { class: 'btn small', onclick: duplicateSelection }, 'Duplicate items') : null,
+      h('button', { class: 'btn small danger', onclick: deleteSelection }, 'Delete selection')),
+    section('How to select',
+      h('ul', { class: 'tips' },
+        h('li', {}, 'Drag a rectangle on empty space to select everything inside it.'),
+        h('li', {}, h('kbd', {}, 'Shift'), '+click adds or removes one thing.'),
+        h('li', {}, h('kbd', {}, 'Ctrl'), '+', h('kbd', {}, 'A'), ' selects everything; ', h('kbd', {}, 'Esc'), ' clears.'),
+        h('li', {}, 'Hold ', h('kbd', {}, 'Shift'), ' while dragging to keep the move on one axis, ', h('kbd', {}, 'Alt'), ' to ignore snapping.'),
+        h('li', {}, 'Pan with the middle or right mouse button, or hold ', h('kbd', {}, 'Space'), '.'))),
+  );
 }
 
 function planProps() {

@@ -1,11 +1,11 @@
 // 2D floor-plan editor on a canvas. World units: cm.
-import { store } from './store.js';
+import { store, emptyMulti, dedupeVerts } from './store.js';
 import { ITEM_BY_TYPE } from './catalog/items.js';
 import { getMaterialDef } from './materials/library.js';
 import { renderPattern } from './materials/patterns.js';
 import {
   wallLen, wallDir, wallNormal, wallOpenings, addWall, addRectRoom, addRoom, addOpening, nearestWall,
-  makeItem, itemCorners, planBounds, moveVertex, deleteWall, resolveSlot, OPENING_PRESETS,
+  makeItem, itemCorners, planBounds, moveVertex, deleteWall, resolveSlot, OPENING_PRESETS, openingPos,
 } from './plan/model.js';
 import { dist, projectOnSeg, pointInPoly, polyArea, polyCentroid, fmtM, fmtArea, clamp, uid, deepClone } from './util.js';
 
@@ -115,46 +115,60 @@ export class Editor2D {
   toWorld(px, py) { return { x: (px - this.ox) / this.scale, y: (py - this.oy) / this.scale }; }
   toScreen(x, y) { return { x: x * this.scale + this.ox, y: y * this.scale + this.oy }; }
 
-  snapPt(p, { free = false, from = null, exclude = null } = {}) {
+  snapPt(p, { free = false, from = null, exclude = null, shift = false } = {}) {
     const plan = store.plan;
     const tolW = 12 / this.scale;
+    const step = this.toolOpts.snap;
     const walls = exclude ? plan.walls.filter((w) => dist(w.a, exclude) > 0.5 && dist(w.b, exclude) > 0.5) : plan.walls;
-    // vertices
-    let best = null;
-    for (const w of walls) for (const k of ['a', 'b']) {
-      const d = dist(p, w[k]);
-      if (d < tolW && (!best || d < best.d)) best = { d, x: w[k].x, y: w[k].y, kind: 'vertex' };
-    }
-    if (best) return best;
-    let q = { ...p };
-    if (from && !free) {
-      // angle snap to 45° increments
-      const dx = p.x - from.x, dy = p.y - from.y;
-      const L = Math.hypot(dx, dy);
-      const a = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4);
-      q = { x: from.x + Math.cos(a) * L, y: from.y + Math.sin(a) * L };
-      const s = this.toolOpts.snap;
-      const Ls = Math.round(L / s) * s;
-      q = { x: from.x + Math.cos(a) * Ls, y: from.y + Math.sin(a) * Ls };
-      // align with other vertices on the constrained axis
-      for (const w of plan.walls) for (const k of ['a', 'b']) {
-        if (Math.abs(Math.cos(a)) > 0.99 && Math.abs(w[k].x - q.x) < tolW) q.x = w[k].x;
-        if (Math.abs(Math.sin(a)) > 0.99 && Math.abs(w[k].y - q.y) < tolW) q.y = w[k].y;
+    if (free) return { ...p, kind: 'free' };
+    const nearestVertex = (q) => {
+      let best = null;
+      for (const w of walls) for (const k of ['a', 'b']) {
+        const d = dist(q, w[k]);
+        if (d < tolW && (!best || d < best.d)) best = { d, x: w[k].x, y: w[k].y, kind: 'vertex' };
       }
-      return { ...q, kind: 'angle' };
+      return best;
+    };
+    // Shift while drawing: lock hard to 45° steps from the previous point.
+    if (from && shift) {
+      const a = Math.round(Math.atan2(p.y - from.y, p.x - from.x) / (Math.PI / 4)) * (Math.PI / 4);
+      return { ...this.alongRay(from, a, p, walls, tolW, step), kind: 'angle' };
     }
-    // on wall line
+    const v = nearestVertex(p);
+    if (v) return v;
+    // gentle pull to 45° steps while drawing, without forcing it
+    if (from) {
+      const ang = Math.atan2(p.y - from.y, p.x - from.x);
+      const a = Math.round(ang / (Math.PI / 4)) * (Math.PI / 4);
+      let diff = ang - a;
+      while (diff > Math.PI) diff -= 2 * Math.PI;
+      while (diff < -Math.PI) diff += 2 * Math.PI;
+      if (Math.abs(diff) < 0.13) return { ...this.alongRay(from, a, p, walls, tolW, step), kind: 'angle' };
+    }
     const nw = nearestWall({ walls }, p, tolW);
-    if (nw && !free) return { x: nw.x, y: nw.y, kind: 'wall' };
-    if (!free) {
-      const s = this.toolOpts.snap;
-      q = { x: Math.round(p.x / s) * s, y: Math.round(p.y / s) * s };
+    if (nw) return { x: nw.x, y: nw.y, kind: 'wall' };
+    return { x: Math.round(p.x / step) * step, y: Math.round(p.y / step) * step, kind: 'grid' };
+  }
+
+  /** Point on the ray from `from` at angle `a` closest to `p`, snapped to the grid or a lined-up corner. */
+  alongRay(from, a, p, walls, tolW, step) {
+    const ux = Math.cos(a), uy = Math.sin(a);
+    const L = (p.x - from.x) * ux + (p.y - from.y) * uy;
+    // keep the end point on round coordinates: for diagonals snap dx/dy, not the length
+    const diag = Math.abs(ux) > 0.1 && Math.abs(uy) > 0.1;
+    const Ls = diag ? Math.round((L * Math.SQRT1_2) / step) * step * Math.SQRT2 : Math.round(L / step) * step;
+    let q = { x: from.x + ux * Ls, y: from.y + uy * Ls };
+    // snap to an existing corner that lines up with this direction
+    for (const w of walls) for (const k of ['a', 'b']) {
+      const t = (w[k].x - from.x) * ux + (w[k].y - from.y) * uy;
+      const px = from.x + ux * t, py = from.y + uy * t;
+      if (Math.hypot(w[k].x - px, w[k].y - py) < tolW && Math.abs(t - L) < tolW * 1.5) q = { x: px, y: py };
     }
-    return { ...q, kind: 'grid' };
+    return q;
   }
 
   // ------------------------------------------------------------ hit testing
-  hitTest(p) {
+  hitTest(p, { handles = true } = {}) {
     const plan = store.plan;
     const tol = 8 / this.scale;
     const sel = store.selection;
@@ -166,7 +180,7 @@ export class Editor2D {
       if (dist(p, c) < tol * 2) return { type: 'cam' };
     }
     // selected item handles
-    if (sel?.type === 'item') {
+    if (handles && sel?.type === 'item') {
       const it = store.find('item', sel.id);
       if (it) {
         const h = this.rotHandle(it);
@@ -174,7 +188,7 @@ export class Editor2D {
       }
     }
     // selected room vertices
-    if (sel?.type === 'room') {
+    if (handles && sel?.type === 'room') {
       const r = store.find('room', sel.id);
       if (r) for (let i = 0; i < r.points.length; i++) if (dist(p, r.points[i]) < tol) return { type: 'roomVertex', room: r, index: i };
     }
@@ -262,17 +276,26 @@ export class Editor2D {
     const free = e.altKey;
     switch (this.tool) {
       case 'select': {
-        const hit = this.hitTest(p);
+        const add = e.shiftKey;
+        const hit = this.hitTest(p, { handles: !add }); // shift+click picks things, not drag handles
         if (!hit) {
-          store.select(null);
-          this.drag = { type: 'pan', sx: e.clientX, sy: e.clientY, ox: this.ox, oy: this.oy };
+          // drag on empty space draws a selection rectangle (pan with middle/right/space-drag)
+          this.drag = { type: 'marquee', a: p, b: p, add };
+          if (!add) store.select(null);
           return;
         }
+        const target = { item: hit.item, wall: hit.wall, room: hit.room, opening: hit.opening }[hit.type];
+        if (add && hit.type === 'vertex') { store.toggleVert(hit.pt); this.draw(); return; }
+        if (add && hit.type === 'roomVertex') { store.toggleVert(hit.room.points[hit.index]); this.draw(); return; }
+        if (add && target) { store.toggleSel({ type: hit.type, id: target.id }); this.draw(); return; }
+        if (store.hasMultiSelection() && this.inMulti(hit)) { this.startGroupDrag(p); return; }
+        // a room's floor covers most of the plan: click selects it, dragging rubber-bands
+        if (hit.type === 'room') { this.drag = { type: 'marquee', a: p, b: p, add, room: hit.room }; return; }
         this.startSelectDrag(hit, p, e);
         return;
       }
       case 'wall': {
-        const s = this.snapPt(p, { free, from: this.draft?.pts.at(-1) });
+        const s = this.snapPt(p, { free, shift: e.shiftKey, from: this.draft?.pts.at(-1) });
         if (!this.draft) this.draft = { kind: 'wall', pts: [s] };
         else {
           const last = this.draft.pts.at(-1);
@@ -286,12 +309,12 @@ export class Editor2D {
         return;
       }
       case 'room': {
-        const s = this.snapPt(p, { free });
+        const s = this.snapPt(p, { free, shift: e.shiftKey });
         this.drag = { type: 'roomRect', a: s, b: s };
         return;
       }
       case 'poly': {
-        const s = this.snapPt(p, { free, from: this.draft?.pts.at(-1) });
+        const s = this.snapPt(p, { free, shift: e.shiftKey, from: this.draft?.pts.at(-1) });
         if (!this.draft) this.draft = { kind: 'poly', pts: [s] };
         else if (this.draft.pts.length > 2 && dist(s, this.draft.pts[0]) < 12 / this.scale) this.finishDraft();
         else this.draft.pts.push(s);
@@ -329,6 +352,80 @@ export class Editor2D {
     store.update((pl) => pl.items.push(it), 'item');
     store.select({ type: 'item', id: it.id });
     if (!keepTool) this.setTool('select');
+  }
+
+  /** Is the thing under the cursor part of the current multi-selection? */
+  inMulti(hit) {
+    if (hit.type === 'vertex') return store.isVertSelected(hit.pt);
+    if (hit.type === 'roomVertex') return store.isVertSelected(hit.room.points[hit.index]);
+    const target = { item: hit.item, wall: hit.wall, room: hit.room, opening: hit.opening }[hit.type];
+    return !!target && store.isSelected(hit.type, target.id);
+  }
+
+  /**
+   * Drag everything selected at once. Corners are moved by reference, so walls whose
+   * corners are all selected translate, walls with one selected corner stretch, and
+   * room polygons follow the corners they share with those walls.
+   */
+  startGroupDrag(p) {
+    const plan = store.plan;
+    const m = store.multi;
+    const refs = [];
+    const addRef = (pt) => { if (!refs.some((r) => r.p === pt)) refs.push({ p: pt, ox: pt.x, oy: pt.y }); };
+    for (const v of m.verts) {
+      for (const w of plan.walls) for (const k of ['a', 'b']) if (dist(w[k], v) < 0.6) addRef(w[k]);
+      for (const r of plan.rooms) for (const q of r.points) if (dist(q, v) < 0.6) addRef(q);
+    }
+    for (const id of m.rooms) {
+      const r = store.find('room', id);
+      if (r) r.points.forEach(addRef);
+    }
+    const items = m.items.map((id) => store.find('item', id)).filter(Boolean).map((it) => ({ it, ox: it.x, oy: it.y }));
+    store.checkpoint();
+    this.drag = { type: 'group', start: p, refs, items, dx: 0, dy: 0, moved: false };
+  }
+
+  finishMarquee(d) {
+    const plan = store.plan;
+    const x0 = Math.min(d.a.x, d.b.x), x1 = Math.max(d.a.x, d.b.x);
+    const y0 = Math.min(d.a.y, d.b.y), y1 = Math.max(d.a.y, d.b.y);
+    const inside = (q) => q.x >= x0 && q.x <= x1 && q.y >= y0 && q.y <= y1;
+    const base = d.add
+      ? { items: [...store.multi.items], walls: [...store.multi.walls], rooms: [...store.multi.rooms], openings: [...store.multi.openings], verts: [...store.multi.verts] }
+      : emptyMulti();
+    for (const w of plan.walls) {
+      const ain = inside(w.a), bin = inside(w.b);
+      if (ain) base.verts.push({ ...w.a });
+      if (bin) base.verts.push({ ...w.b });
+      if (ain && bin && !base.walls.includes(w.id)) base.walls.push(w.id);
+    }
+    for (const r of plan.rooms) {
+      let all = r.points.length > 0;
+      for (const q of r.points) { if (inside(q)) base.verts.push({ ...q }); else all = false; }
+      if (all && !base.rooms.includes(r.id)) base.rooms.push(r.id);
+    }
+    for (const it of plan.items) if (inside(it) && !base.items.includes(it.id)) base.items.push(it.id);
+    for (const o of plan.openings) {
+      const pos = openingPos(plan, o);
+      if (pos && inside(pos) && !base.openings.includes(o.id)) base.openings.push(o.id);
+    }
+    base.verts = dedupeVerts(base.verts);
+    store.setMulti(base);
+  }
+
+  selectAll() {
+    const plan = store.plan;
+    const verts = [];
+    plan.walls.forEach((w) => { verts.push({ ...w.a }, { ...w.b }); });
+    plan.rooms.forEach((r) => r.points.forEach((q) => verts.push({ ...q })));
+    store.setMulti({
+      items: plan.items.map((i) => i.id),
+      walls: plan.walls.map((w) => w.id),
+      rooms: plan.rooms.map((r) => r.id),
+      openings: [],
+      verts: dedupeVerts(verts),
+    });
+    this.draw();
   }
 
   startSelectDrag(hit, p, e) {
@@ -373,7 +470,6 @@ export class Editor2D {
       }
       case 'room':
         store.select({ type: 'room', id: hit.room.id, focus: 'floor' });
-        this.drag = { type: 'pan', sx: e.clientX, sy: e.clientY, ox: this.ox, oy: this.oy, click: true };
         return;
     }
     void plan;
@@ -387,7 +483,9 @@ export class Editor2D {
       if (this.tool === 'select') {
         const hit = this.hitTest(p);
         this.hover = hit;
-        const cur = !hit ? 'grab' : { vertex: 'move', roomVertex: 'move', itemRot: 'alias', item: 'move', opening: 'ew-resize', wall: 'pointer', room: 'default', cam: 'move', camRot: 'alias' }[hit.type];
+        const cur = !hit ? 'crosshair'
+          : store.hasMultiSelection() && this.inMulti(hit) ? 'move'
+            : { vertex: 'move', roomVertex: 'move', itemRot: 'alias', item: 'move', opening: 'ew-resize', wall: 'pointer', room: 'crosshair', cam: 'move', camRot: 'alias' }[hit.type];
         this.canvas.style.cursor = cur || 'default';
       }
       this.draw();
@@ -400,6 +498,22 @@ export class Editor2D {
         this.oy = d.oy + e.clientY - d.sy;
         if (Math.hypot(e.clientX - d.sx, e.clientY - d.sy) > 3) d.click = false;
         break;
+      case 'marquee':
+        d.b = p;
+        break;
+      case 'group': {
+        const step = free ? 1 : this.toolOpts.snap;
+        let dx = p.x - d.start.x, dy = p.y - d.start.y;
+        if (e.shiftKey) { if (Math.abs(dx) >= Math.abs(dy)) dy = 0; else dx = 0; } // lock to one axis
+        dx = Math.round(dx / step) * step;
+        dy = Math.round(dy / step) * step;
+        for (const r of d.refs) { r.p.x = r.ox + dx; r.p.y = r.oy + dy; }
+        for (const i of d.items) { i.it.x = i.ox + dx; i.it.y = i.oy + dy; }
+        d.dx = dx; d.dy = dy;
+        d.moved = d.moved || dx !== 0 || dy !== 0;
+        store.changed('move', true);
+        break;
+      }
       case 'item': {
         const it = d.item;
         if (d.dup && !d.moved) {
@@ -487,6 +601,16 @@ export class Editor2D {
         if (!d.moved) store.undoStack.pop();
         store.changed('move');
         break;
+      case 'marquee':
+        if (Math.abs(d.a.x - d.b.x) > 3 / this.scale || Math.abs(d.a.y - d.b.y) > 3 / this.scale) this.finishMarquee(d);
+        else if (d.room) store.select({ type: 'room', id: d.room.id, focus: 'floor' });
+        else if (!d.add) store.select(null);
+        break;
+      case 'group':
+        if (!d.moved) store.undoStack.pop();
+        else store.setMulti({ ...store.multi, verts: store.multi.verts.map((v) => ({ x: v.x + d.dx, y: v.y + d.dy })) });
+        store.changed('move');
+        break;
       case 'itemRot': case 'opening': case 'roomVertex':
         store.changed('edit');
         break;
@@ -545,25 +669,37 @@ export class Editor2D {
       return;
     }
     if (e.key === 'Enter' && this.draft) { this.finishDraft(); return; }
-    if ((e.key === 'Delete' || e.key === 'Backspace') && sel) { deleteSelection(); e.preventDefault(); return; }
+    if ((e.key === 'Delete' || e.key === 'Backspace') && (sel || store.multiCount())) { deleteSelection(); e.preventDefault(); return; }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') { e.preventDefault(); this.selectAll(); return; }
     if ((e.key === 'r' || e.key === 'R') && this.tool === 'item') { this.toolOpts.itemRot = (this.toolOpts.itemRot + 90) % 360; this.draw(); return; }
-    if (it && ['r', 'R', 'q', 'e'].includes(e.key)) {
+    const selItems = store.multi.items.map((id) => store.find('item', id)).filter(Boolean);
+    if (selItems.length && ['r', 'R', 'q', 'e'].includes(e.key)) {
       const delta = e.key === 'q' ? -15 : e.key === 'e' ? 15 : 90;
-      store.update(() => { it.rot = (((it.rot + delta) % 360) + 360) % 360; }, 'rotate');
+      store.update(() => selItems.forEach((x) => { x.rot = (((x.rot + delta) % 360) + 360) % 360; }), 'rotate');
       return;
     }
-    if (it && e.key.startsWith('Arrow')) {
-      const s = e.shiftKey ? 10 : 1;
-      store.update(() => {
-        if (e.key === 'ArrowLeft') it.x -= s;
-        if (e.key === 'ArrowRight') it.x += s;
-        if (e.key === 'ArrowUp') it.y -= s;
-        if (e.key === 'ArrowDown') it.y += s;
-      }, 'nudge');
+    if ((selItems.length || store.multi.verts.length) && e.key.startsWith('Arrow')) {
+      const step = e.shiftKey ? 10 : 1;
+      const dx = (e.key === 'ArrowRight' ? step : 0) - (e.key === 'ArrowLeft' ? step : 0);
+      const dy = (e.key === 'ArrowDown' ? step : 0) - (e.key === 'ArrowUp' ? step : 0);
+      if (dx || dy) {
+        store.update((pl) => {
+          selItems.forEach((x) => { x.x += dx; x.y += dy; });
+          for (const v of store.multi.verts) {
+            for (const w of pl.walls) for (const k of ['a', 'b']) if (dist(w[k], v) < 0.6) { w[k].x += dx; w[k].y += dy; }
+            for (const r of pl.rooms) for (const q of r.points) if (dist(q, v) < 0.6) { q.x += dx; q.y += dy; }
+          }
+          for (const id of store.multi.rooms) {
+            const r = store.find('room', id);
+            if (r) for (const q of r.points) if (!store.isVertSelected({ x: q.x - dx, y: q.y - dy })) { q.x += dx; q.y += dy; }
+          }
+        }, 'nudge');
+        store.setMulti({ ...store.multi, verts: store.multi.verts.map((v) => ({ x: v.x + dx, y: v.y + dy })) });
+      }
       e.preventDefault();
       return;
     }
-    if (it && (e.ctrlKey || e.metaKey) && e.key === 'd') { e.preventDefault(); duplicateSelection(); return; }
+    if (selItems.length && (e.ctrlKey || e.metaKey) && e.key === 'd') { e.preventDefault(); duplicateSelection(); return; }
     const k = e.key.toLowerCase();
     if (!e.ctrlKey && !e.metaKey && !e.altKey) {
       if (k === 'v') this.setTool('select');
@@ -634,7 +770,7 @@ export class Editor2D {
       ctx.fill();
       ctx.fillStyle = 'rgba(255,255,255,0.35)';
       ctx.fill();
-      const isSel = sel?.type === 'room' && sel.id === r.id;
+      const isSel = store.isSelected('room', r.id);
       const isHover = this.hover?.type === 'room' && this.hover.room === r;
       if (isSel || isHover) {
         ctx.fillStyle = isSel ? 'rgba(31,111,235,0.12)' : 'rgba(31,111,235,0.06)';
@@ -649,7 +785,7 @@ export class Editor2D {
 
     // items: rugs first, then by elevation
     const items = [...plan.items].sort((a, b) => rank(a) - rank(b));
-    for (const it of items) this.drawItem(it, sel?.type === 'item' && sel.id === it.id, this.hover?.item === it, px);
+    for (const it of items) this.drawItem(it, store.isSelected('item', it.id), this.hover?.item === it, px);
 
     // walls
     for (const w of plan.walls) this.drawWall(w, sel, px);
@@ -659,7 +795,7 @@ export class Editor2D {
     ctx.fillStyle = '#fff';
     ctx.strokeStyle = COLORS.wall;
     ctx.lineWidth = 1.2 * px;
-    if (this.tool !== 'select' || sel?.type === 'wall' || this.hover?.type === 'vertex') {
+    if (this.tool !== 'select' || sel?.type === 'wall' || store.multi.verts.length || this.hover?.type === 'vertex') {
       for (const w of plan.walls) for (const k of ['a', 'b']) {
         ctx.beginPath();
         ctx.arc(w[k].x, w[k].y, 3.5 * px, 0, Math.PI * 2);
@@ -708,6 +844,27 @@ export class Editor2D {
       }
     }
 
+    // selected corners
+    for (const v of store.multi.verts) {
+      ctx.fillStyle = COLORS.sel;
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 1.5 * px;
+      ctx.beginPath();
+      ctx.rect(v.x - 4.5 * px, v.y - 4.5 * px, 9 * px, 9 * px);
+      ctx.fill();
+      ctx.stroke();
+    }
+    if (this.drag?.type === 'marquee') {
+      const { a, b } = this.drag;
+      ctx.fillStyle = 'rgba(31,111,235,0.10)';
+      ctx.strokeStyle = COLORS.sel;
+      ctx.lineWidth = 1 * px;
+      ctx.setLineDash([5 * px, 3 * px]);
+      ctx.fillRect(a.x, a.y, b.x - a.x, b.y - a.y);
+      ctx.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
+      ctx.setLineDash([]);
+    }
+
     this.drawToolPreview(px);
     this.drawCamera(px);
   }
@@ -751,12 +908,13 @@ export class Editor2D {
     const ctx = this.ctx;
     const plan = store.plan;
     const pts = this.wallPoly(w);
-    const isSel = sel?.type === 'wall' && sel.id === w.id;
+    const isSel = store.isSelected('wall', w.id);
+    const partial = !isSel && (store.isVertSelected(w.a) || store.isVertSelected(w.b));
     const isHover = this.hover?.type === 'wall' && this.hover.wall === w;
     ctx.beginPath();
     pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
     ctx.closePath();
-    ctx.fillStyle = isSel ? COLORS.wallSel : isHover ? '#4a5a78' : COLORS.wall;
+    ctx.fillStyle = isSel ? COLORS.wallSel : partial ? '#5b7fc4' : isHover ? '#4a5a78' : COLORS.wall;
     ctx.fill();
     // cut openings
     const d = wallDir(w), n = wallNormal(w), t = w.thickness / 2 + 0.6;
@@ -802,7 +960,7 @@ export class Editor2D {
     const s = off - o.width / 2, e = off + o.width / 2;
     const t = w.thickness / 2;
     const q = (u, v) => ({ x: w.a.x + d.x * u + n.x * v, y: w.a.y + d.y * u + n.y * v });
-    const isSel = sel?.type === 'opening' && sel.id === o.id;
+    const isSel = store.isSelected('opening', o.id);
     const isHover = this.hover?.type === 'opening' && this.hover.opening === o;
     ctx.strokeStyle = isSel ? COLORS.sel : isHover ? '#4a6fb0' : '#3b3f45';
     ctx.lineWidth = (isSel ? 2 : 1.2) * px;
@@ -1014,24 +1172,32 @@ function roundRect(ctx, x, y, w, h, r) {
 }
 
 export function deleteSelection() {
-  const sel = store.selection;
-  if (!sel) return;
+  const m = store.multi;
+  if (!store.multiCount()) return;
   store.update((pl) => {
-    if (sel.type === 'wall') deleteWall(pl, sel.id);
-    if (sel.type === 'room') pl.rooms = pl.rooms.filter((r) => r.id !== sel.id);
-    if (sel.type === 'opening') pl.openings = pl.openings.filter((o) => o.id !== sel.id);
-    if (sel.type === 'item') pl.items = pl.items.filter((i) => i.id !== sel.id);
+    for (const id of m.walls) deleteWall(pl, id);
+    if (m.rooms.length) pl.rooms = pl.rooms.filter((r) => !m.rooms.includes(r.id));
+    if (m.openings.length) pl.openings = pl.openings.filter((o) => !m.openings.includes(o.id));
+    if (m.items.length) pl.items = pl.items.filter((i) => !m.items.includes(i.id));
   }, 'delete');
   store.select(null);
 }
 
 export function duplicateSelection() {
-  const sel = store.selection;
-  if (sel?.type !== 'item') return;
-  const it = store.find('item', sel.id);
-  const copy = deepClone(it);
-  copy.id = uid('i');
-  copy.x += 20; copy.y += 20;
-  store.update((pl) => pl.items.push(copy), 'duplicate');
-  store.select({ type: 'item', id: copy.id });
+  const ids = store.multi.items;
+  if (!ids.length) return;
+  const copies = [];
+  store.update((pl) => {
+    for (const id of ids) {
+      const it = pl.items.find((x) => x.id === id);
+      if (!it) continue;
+      const copy = deepClone(it);
+      copy.id = uid('i');
+      copy.x += 20; copy.y += 20;
+      pl.items.push(copy);
+      copies.push(copy.id);
+    }
+  }, 'duplicate');
+  if (copies.length === 1) store.select({ type: 'item', id: copies[0] });
+  else store.setMulti({ items: copies });
 }
