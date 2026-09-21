@@ -4,25 +4,36 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>HomeViz – plan, furnish & visualise</title>
-    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏠</text></svg>" />
+    <meta name="description" content="Plan a home, furnish it and compare tiles, patterns and colours in 3D under day and night lighting." />
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><rect width='24' height='24' rx='6' fill='%232563eb'/><path d='M5 11.5l7-5.5 7 5.5V19h-4.5v-4.5h-5V19H5z' fill='white'/></svg>" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
   </head>
   <body>
     <div id="app">
       <header id="topbar"></header>
-      <aside id="left"></aside>
-      <main id="views" class="layout-split">
-        <div id="plan-pane"></div>
-        <div id="view-pane">
-          <div id="view3d"></div>
-          <div id="view-toolbar"></div>
-          <div id="walk-hint" style="display: none">
-            <div class="crosshair"></div>
-            <div class="walk-msg unlocked">Click the view to look around</div>
-            <div class="walk-msg locked-msg">WASD / arrows move · Shift run · Q/E turn · click a surface to select it · Esc to release the mouse</div>
-          </div>
-        </div>
-      </main>
-      <aside id="right"></aside>
+      <div id="body">
+        <nav id="rail" aria-label="Panels"></nav>
+        <aside id="left" aria-label="Tools"></aside>
+        <div class="resizer" data-for="left" title="Drag to resize · double-click to reset"></div>
+        <main id="views" class="layout-split">
+          <section id="plan-pane" aria-label="2D plan"></section>
+          <div class="resizer split" data-for="split" title="Drag to resize · double-click to reset"></div>
+          <section id="view-pane" aria-label="3D view">
+            <div id="view3d"></div>
+            <div id="view-toolbar"></div>
+            <div id="walk-hint" style="display: none">
+              <div class="crosshair"></div>
+              <div class="walk-msg unlocked">Click the view to look around</div>
+              <div class="walk-msg locked-msg">WASD / arrows move · Shift run · Q/E turn · click a surface to select it · Esc to release the mouse</div>
+            </div>
+          </section>
+        </main>
+        <div class="resizer" data-for="right" title="Drag to resize · double-click to reset"></div>
+        <aside id="right" aria-label="Properties"></aside>
+      </div>
+      <footer id="statusbar"></footer>
     </div>
     <script type="module" src="/src/main.js"></script>
   </body>

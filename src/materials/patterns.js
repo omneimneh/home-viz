@@ -31,6 +31,7 @@ export const SURFACES = {
   flat: 'Flat / glazed', paint: 'Paint', marble: 'Marble', wood: 'Wood', terrazzo: 'Terrazzo',
   concrete: 'Concrete', speckle: 'Granite / quartz', zellige: 'Zellige (handmade)', stone: 'Travertine / stone',
   brick: 'Brick', fabric: 'Fabric weave', boucle: 'Bouclé', metal: 'Brushed metal', deco: 'Art-deco fan', jute: 'Jute / sisal',
+  carpet: 'Carpet (cut pile)', loop: 'Carpet (loop / berber)', fluted: 'Fluted / reeded', grasscloth: 'Grasscloth', plaster: 'Venetian plaster',
 };
 
 export const MOTIFS = ['quatrefoil', 'star', 'ogee', 'petal', 'triangles', 'truchet', 'trellis', 'leaf', 'cross', 'circles'];
@@ -324,6 +325,11 @@ function details(ctx, p, t, b, rng, color, env) {
     case 'jute': jute(ctx, b, rng, baseHex); break;
     case 'metal': metal(ctx, b, rng, baseHex); break;
     case 'deco': deco(ctx, p, t, baseHex); break;
+    case 'carpet': carpet(ctx, b, rng, baseHex); break;
+    case 'loop': loopPile(ctx, b, rng, baseHex); break;
+    case 'fluted': fluted(ctx, t, b, baseHex); break;
+    case 'grasscloth': grasscloth(ctx, b, rng, baseHex); break;
+    case 'plaster': plaster(ctx, b, rng, baseHex); break;
     default: {
       if (t.seamless) break;
       // glazed tiles: faint soft highlight to break flatness
@@ -544,6 +550,62 @@ function deco(ctx, p, t, hex) {
   for (let k = 1; k < 4; k++) {
     ctx.beginPath();
     ctx.arc(t.cx, t.cy, t.r * (1 - k * 0.22), 0, Math.PI * 2);
+    ctx.stroke();
+  }
+}
+
+function carpet(ctx, b, rng, hex) {
+  blotches(ctx, b, rng, 10, hex, 0.06, 0.5);
+  const n = Math.min(14000, Math.round(b.w * b.h * 6));
+  for (let i = 0; i < n; i++) {
+    ctx.fillStyle = rng() < 0.5 ? shade(hex, 0.86) : shade(hex, 1.1);
+    ctx.fillRect(b.x + rng() * b.w, b.y + rng() * b.h, 0.08, 0.08);
+  }
+}
+function loopPile(ctx, b, rng, hex) {
+  const step = 0.35;
+  for (let y = b.y; y < b.y + b.h; y += step) {
+    const row = Math.round((y - b.y) / step);
+    for (let x = b.x + (row % 2) * step * 0.5; x < b.x + b.w; x += step) {
+      ctx.fillStyle = shade(hex, 0.8 + rng() * 0.35);
+      ctx.beginPath();
+      ctx.ellipse(x, y, step * 0.42, step * 0.3, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+}
+function fluted(ctx, t, b, hex) {
+  // one rib per tile, shaded like a half-round reed catching light from the left
+  const vertical = b.h >= b.w;
+  const g = vertical ? ctx.createLinearGradient(b.x, 0, b.x + b.w, 0) : ctx.createLinearGradient(0, b.y, 0, b.y + b.h);
+  g.addColorStop(0, shade(hex, 0.72));
+  g.addColorStop(0.35, shade(hex, 1.12));
+  g.addColorStop(0.7, shade(hex, 1.0));
+  g.addColorStop(1, shade(hex, 0.7));
+  ctx.fillStyle = g;
+  ctx.fillRect(b.x, b.y, b.w, b.h);
+  void t;
+}
+function grasscloth(ctx, b, rng, hex) {
+  for (let i = 0; i < b.h * 7; i++) {
+    const y = b.y + rng() * b.h;
+    ctx.strokeStyle = rng() < 0.5 ? rgba('#000000', 0.04 + rng() * 0.07) : rgba('#ffffff', 0.04 + rng() * 0.08);
+    ctx.lineWidth = 0.05 + rng() * 0.25;
+    ctx.beginPath();
+    ctx.moveTo(b.x, y);
+    for (let x = b.x; x <= b.x + b.w; x += b.w / 6) ctx.lineTo(x, y + (rng() - 0.5) * 0.3);
+    ctx.stroke();
+  }
+  void hex;
+}
+function plaster(ctx, b, rng, hex) {
+  blotches(ctx, b, rng, 26, hex, 0.12, 0.45);
+  for (let i = 0; i < 40; i++) {
+    const x = b.x + rng() * b.w, y = b.y + rng() * b.h, r = (0.05 + rng() * 0.15) * Math.max(b.w, b.h);
+    ctx.strokeStyle = rng() < 0.5 ? rgba('#ffffff', 0.08) : rgba('#000000', 0.05);
+    ctx.lineWidth = r * 0.2;
+    ctx.beginPath();
+    ctx.arc(x, y, r, rng() * 6, rng() * 6 + 1.2);
     ctx.stroke();
   }
 }

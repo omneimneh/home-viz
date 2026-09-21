@@ -1,3 +1,5 @@
+import { registerMoreItems } from './items_more.js';
+
 // Furniture & fixtures catalogue. Dimensions in cm. Local frame: width along x,
 // depth along z (front faces +z / plan +y), y up. build() receives metres.
 
@@ -673,6 +675,9 @@ def({
   plan: (ctx, w, d) => { ctx.save(); ctx.fillStyle = '#555'; rect2(ctx, -w / 2, -d / 2, w, d); ctx.restore(); },
 });
 
+registerMoreItems({ def, rect2, circ2, line2, counter2, fronts, baseUnit, sofaBody, sofaPlan, tableLegs, bed, bedPlan });
+
 export const ITEMS = I;
 export const ITEM_BY_TYPE = Object.fromEntries(I.map((i) => [i.type, i]));
-export const ITEM_CATS = [...new Set(I.map((i) => i.cat))];
+const CAT_ORDER = ['Living', 'Dining', 'Kitchen', 'Bedroom', 'Bathroom', 'Office', 'Lighting', 'Decor', 'Utility', 'Misc'];
+export const ITEM_CATS = [...new Set(I.map((i) => i.cat))].sort((a, b) => CAT_ORDER.indexOf(a) - CAT_ORDER.indexOf(b));

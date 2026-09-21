@@ -5,6 +5,7 @@ import { LIBRARY, CATEGORIES, getMaterialDef } from '../materials/library.js';
 import { PATTERN_INFO, PATTERN_DEFAULTS, SURFACES, MOTIFS, LAYOUTS, renderPattern } from '../materials/patterns.js';
 import { thumbImg } from '../materials/textures.js';
 import { modal, toast } from './modal.js';
+import { icon } from './icons.js';
 
 export function allMaterials() {
   const custom = Object.values(store.plan?.materials || {});
@@ -18,8 +19,8 @@ export function materialBrowser({ cat = 'all', current = null, onPick, onEdit, c
   const chips = h('div', { class: 'chips' });
   const search = h('input', { type: 'search', placeholder: 'Search materials…', class: 'search', oninput: (e) => { state.q = e.target.value.toLowerCase(); renderGrid(); } });
   const actions = h('div', { class: 'row gap' },
-    h('button', { class: 'btn small', onclick: () => openPhotoTile({ onSaved: (m) => { onPick?.(m.id); renderGrid(); } }) }, '📷 Tile from photo'),
-    h('button', { class: 'btn small', onclick: () => openPatternEditor({ base: getMaterialDef(store.plan, current) || LIBRARY.find((m) => m.pattern === 'grid'), onSaved: (m) => { onPick?.(m.id); renderGrid(); } }) }, '✏️ New pattern'),
+    h('button', { class: 'btn small', onclick: () => openPhotoTile({ onSaved: (m) => { onPick?.(m.id); renderGrid(); } }) }, icon('camera', 15), 'Tile from photo'),
+    h('button', { class: 'btn small', onclick: () => openPatternEditor({ base: getMaterialDef(store.plan, current) || LIBRARY.find((m) => m.pattern === 'grid'), onSaved: (m) => { onPick?.(m.id); renderGrid(); } }) }, icon('pencil', 15), 'New pattern'),
   );
   const grid = h('div', { class: 'swatch-grid' });
   root.append(search, chips, actions, grid);

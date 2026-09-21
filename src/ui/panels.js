@@ -13,6 +13,10 @@ import { THEMES, applyTheme } from '../plan/themes.js';
 import { SCENARIOS } from '../view3d.js';
 import { openPicker, closePicker, materialBrowser, openPhotoTile } from './materialsUI.js';
 import { modal, toast } from './modal.js';
+import { icon } from './icons.js';
+import { menu, popover, closePopover } from './menu.js';
+import { prefs, savePrefs, toggleLeft, toggleRight, onLayoutChange } from './layout.js';
+import { SCENERIES } from '../scenery.js';
 import { deleteSelection, duplicateSelection } from '../editor2d.js';
 
 let editor, view;
@@ -31,40 +35,97 @@ export function initUI(ed, vw) {
 // ================================================================= top bar
 function buildTopbar() {
   const bar = document.getElementById('topbar');
-  const viewSeg = segmented([['plan', '2D plan'], ['split', 'Split'], ['3d', '3D']], 'split', (v) => setLayout(v));
-  const undoBtn = h('button', { class: 'icon-btn', title: 'Undo (Ctrl+Z)', onclick: () => store.undo() }, '↶');
-  const redoBtn = h('button', { class: 'icon-btn', title: 'Redo (Ctrl+Y)', onclick: () => store.redo() }, '↷');
-  const nameInput = h('input', { class: 'plan-name', title: 'Plan name', onchange: (e) => store.update((p) => (p.name = e.target.value), 'rename') });
+  const nameInput = h('input', { class: 'plan-name', title: 'Rename plan', spellcheck: false, onchange: (e) => store.update((p) => (p.name = e.target.value), 'rename') });
   store.on('load', () => (nameInput.value = store.plan.name));
   store.on('change', () => { if (document.activeElement !== nameInput) nameInput.value = store.plan.name; });
+
+  const undoBtn = h('button', { class: 'icon-btn', title: 'Undo (Ctrl+Z)', onclick: () => store.undo() }, icon('undo'));
+  const redoBtn = h('button', { class: 'icon-btn', title: 'Redo (Ctrl+Y)', onclick: () => store.redo() }, icon('redo'));
+  const syncUndo = () => { undoBtn.disabled = !store.undoStack.length; redoBtn.disabled = !store.redoStack.length; };
+  store.on('change', syncUndo);
+  store.on('load', syncUndo);
+
+  const fileBtn = h('button', { class: 'menu-btn', onclick: () => menu(fileBtn, [
+    { icon: 'file', label: 'New plan / samples…', onClick: openStart },
+    { icon: 'folder', label: 'Open saved plan…', onClick: openSaves },
+    '-',
+    { icon: 'save', label: 'Save', kbd: 'Ctrl+S', onClick: saveAs },
+    { icon: 'download', label: 'Export as JSON', onClick: exportJSON },
+    { icon: 'upload', label: 'Import JSON…', onClick: importJSON },
+    '-',
+    { icon: 'camera', label: 'Save 3D snapshot (PNG)', onClick: snapshotPNG },
+  ]) }, 'File', icon('chevronDown', 14));
+  const editBtn = h('button', { class: 'menu-btn', onclick: () => menu(editBtn, [
+    { icon: 'undo', label: 'Undo', kbd: 'Ctrl+Z', onClick: () => store.undo() },
+    { icon: 'redo', label: 'Redo', kbd: 'Ctrl+Y', onClick: () => store.redo() },
+    '-',
+    { icon: 'select', label: 'Select all', kbd: 'Ctrl+A', onClick: () => editor.selectAll() },
+    { icon: 'copy', label: 'Duplicate items', kbd: 'Ctrl+D', onClick: duplicateSelection },
+    { icon: 'trash', label: 'Delete selection', kbd: 'Del', danger: true, onClick: deleteSelection },
+  ]) }, 'Edit', icon('chevronDown', 14));
+  const viewBtn = h('button', { class: 'menu-btn', onclick: () => menu(viewBtn, [
+    { icon: 'plan', label: '2D plan only', active: prefs.layout === 'plan', onClick: () => setLayout('plan') },
+    { icon: 'split', label: 'Split: plan + 3D', active: prefs.layout === 'split', onClick: () => setLayout('split') },
+    { icon: 'cube', label: '3D only', active: prefs.layout === '3d', onClick: () => setLayout('3d') },
+    '-',
+    { icon: 'panelLeft', label: prefs.leftOpen ? 'Hide tools panel' : 'Show tools panel', kbd: '[', onClick: () => toggleLeft() },
+    { icon: 'panelRight', label: prefs.rightOpen ? 'Hide properties panel' : 'Show properties panel', kbd: ']', onClick: () => toggleRight() },
+    '-',
+    { icon: 'fit', label: 'Fit plan to view', kbd: 'F', onClick: () => editor.fit() },
+    { icon: 'orbit', label: 'Reset 3D camera', onClick: () => view.frameAll() },
+  ]) }, 'View', icon('chevronDown', 14));
+  const helpBtn = h('button', { class: 'menu-btn', onclick: () => menu(helpBtn, [
+    { icon: 'help', label: 'Guide & shortcuts', kbd: '?', onClick: openHelp },
+    { icon: 'info', label: 'About HomeViz', onClick: openAbout },
+  ]) }, 'Help', icon('chevronDown', 14));
+
+  const layoutSeg = segmented([['plan', '2D', 'plan'], ['split', 'Split', 'split'], ['3d', '3D', 'cube']], prefs.layout, (v) => setLayout(v), 'layout-seg');
+  const leftT = h('button', { class: 'icon-btn toggle', title: 'Tools panel ([)', onclick: () => toggleLeft() }, icon('panelLeft'));
+  const rightT = h('button', { class: 'icon-btn toggle', title: 'Properties panel (])', onclick: () => toggleRight() }, icon('panelRight'));
+  onLayoutChange(() => { leftT.classList.toggle('on', prefs.leftOpen); rightT.classList.toggle('on', prefs.rightOpen); });
+
   bar.append(
-    h('div', { class: 'brand' }, h('span', { class: 'logo' }, '⌂'), 'HomeViz'),
-    h('div', { class: 'menu' },
-      h('button', { class: 'btn ghost', onclick: openStart }, '📁 New / Samples'),
-      h('button', { class: 'btn ghost', onclick: openSaves }, 'Open'),
-      h('button', { class: 'btn ghost', onclick: saveAs }, 'Save'),
-      h('button', { class: 'btn ghost', onclick: exportJSON }, 'Export'),
-      h('button', { class: 'btn ghost', onclick: importJSON }, 'Import'),
-    ),
-    nameInput,
-    h('div', { class: 'spacer' }),
+    h('div', { class: 'brand' }, h('span', { class: 'logo' }, icon('home', 16)), h('span', { class: 'brand-name' }, 'HomeViz')),
+    h('nav', { class: 'menubar' }, fileBtn, editBtn, viewBtn, helpBtn),
+    h('div', { class: 'tb-divider' }),
     undoBtn, redoBtn,
-    viewSeg,
-    h('button', { class: 'icon-btn', title: 'Help', onclick: openHelp }, '?'),
+    h('div', { class: 'spacer' }),
+    h('div', { class: 'plan-name-wrap' }, nameInput, icon('pencil', 13, 'plan-name-ico')),
+    h('div', { class: 'spacer' }),
+    layoutSeg,
+    h('div', { class: 'tb-divider' }),
+    leftT, rightT,
   );
   window.addEventListener('keydown', (e) => {
     if (isTyping(e)) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? store.redo() : store.undo(); }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); store.redo(); }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); saveAs(); }
+    if (e.key === '?' && !e.ctrlKey) { e.preventDefault(); openHelp(); }
   });
+  setLayout(prefs.layout, true);
 }
 
-export function setLayout(v) {
+export function setLayout(v, initial = false) {
   const views = document.getElementById('views');
   views.className = 'layout-' + v;
-  document.querySelectorAll('#topbar .seg button').forEach((b) => b.classList.toggle('active', b.dataset.v === v));
-  setTimeout(() => { editor.resize(); view.resize(); }, 30);
+  savePrefs({ layout: v });
+  document.querySelectorAll('.layout-seg button').forEach((b) => b.classList.toggle('active', b.dataset.v === v));
+  if (!initial) setTimeout(() => { editor.resize(); view.resize(); }, 30);
+}
+
+function snapshotPNG() {
+  const a = h('a', { href: view.snapshot(), download: `${store.plan.name || 'view'}.png` });
+  a.click();
+}
+
+function openAbout() {
+  modal({
+    title: 'About HomeViz',
+    body: h('div', { class: 'about' },
+      h('p', {}, 'Plan a home, furnish it, and try finishes — tiles, patterns, paint, countertops and fabrics — in 3D under daylight, sunset and warm or cool artificial light.'),
+      h('p', { class: 'muted small' }, 'All measurements are metric (cm / m / m²). Your work is auto-saved in this browser; use File → Export to keep a copy.')),
+  });
 }
 
 function openStart() {
@@ -156,7 +217,9 @@ function openHelp() {
         h('li', {}, h('strong', {}, 'Move several things: '), 'Drag a rectangle over part of the plan, then drag the selection. Walls whose corners are all selected move as a block; walls with one corner inside stretch, and attached rooms follow.'),
         h('li', {}, h('strong', {}, 'Style: '), 'Apply a whole-home style in the Styles tab, then fine-tune: select a room/wall/item (in 2D or by clicking in 3D) and click a finish swatch in the properties panel.'),
         h('li', {}, h('strong', {}, 'Your own tiles: '), 'Materials tab → “Tile from photo”. Drag the 4 corners onto one tile, enter its real size and choose a repeat pattern.'),
-        h('li', {}, h('strong', {}, 'Light: '), 'Use the 3D toolbar to switch Day / Sunset / Overcast / Night, set the bulb colour temperature (warm ↔ cool) and compare all lighting at once.'),
+        h('li', {}, h('strong', {}, 'Light: '), 'Use the 3D toolbar to switch Day / Sunset / Overcast / Night. Lighting sets the bulb colour temperature (warm ↔ cool); Compare renders all four at once.'),
+        h('li', {}, h('strong', {}, 'Surroundings: '), 'Scene in the 3D toolbar changes what you see outside: garden, suburb, city, forest, seaside, mountains, desert or a neutral studio.'),
+        h('li', {}, h('strong', {}, 'Workspace: '), 'Drag the panel edges to resize, press [ and ] to hide the side panels, and switch between 2D, Split and 3D at the top right.'),
         h('li', {}, h('strong', {}, 'Walk: '), 'Press Walk, click the 3D view, then move around. In split view, the orange marker on the plan shows where you are — drag it to teleport.'),
       ),
       h('table', { class: 'keys' },
@@ -183,29 +246,55 @@ function openHelp() {
 }
 
 // ================================================================= left
-let leftTab = 'build';
-let leftBody;
+const LEFT_TABS = [['build', 'Build', 'room'], ['furnish', 'Furnish', 'sofa'], ['styles', 'Styles', 'palette'], ['materials', 'Materials', 'swatch']];
+let leftTab = prefs.leftTab || 'build';
+let leftBody, leftHead;
 function buildLeft() {
+  const rail = document.getElementById('rail');
   const left = document.getElementById('left');
-  const tabs = h('div', { class: 'tabs' });
+  leftHead = h('div', { class: 'panel-head' });
   leftBody = h('div', { class: 'left-body' });
-  const defs = [['build', 'Build'], ['furnish', 'Furnish'], ['styles', 'Styles'], ['materials', 'Materials']];
-  const renderTabs = () => tabs.replaceChildren(...defs.map(([id, l]) => h('button', { class: 'tab' + (leftTab === id ? ' active' : ''), onclick: () => { leftTab = id; closePicker(); renderTabs(); refreshLeft(); } }, l)));
-  renderTabs();
-  left.append(tabs, leftBody);
+  left.append(leftHead, leftBody);
+  const renderRail = () => {
+    rail.replaceChildren(
+      ...LEFT_TABS.map(([id, label, ic]) => h('button', {
+        class: 'rail-btn' + (leftTab === id && prefs.leftOpen ? ' active' : ''),
+        title: label,
+        onclick: () => {
+          closePicker();
+          if (leftTab === id && prefs.leftOpen) { toggleLeft(false); return; }
+          leftTab = id;
+          savePrefs({ leftTab: id });
+          toggleLeft(true);
+          refreshLeft();
+        },
+      }, icon(ic, 20), h('span', { class: 'rail-lbl' }, label))),
+      h('div', { class: 'spacer' }),
+      h('button', { class: 'rail-btn', title: 'Guide & shortcuts (?)', onclick: openHelp }, icon('help', 20), h('span', { class: 'rail-lbl' }, 'Help')),
+    );
+  };
+  onLayoutChange(renderRail);
+  renderRail();
   editor.onToolChange = () => { if (leftTab === 'build' || leftTab === 'furnish') refreshLeft(); };
   refreshLeft();
 }
 function refreshLeft() {
   if (!leftBody) return;
   const scroll = leftBody.scrollTop;
+  const [, label] = LEFT_TABS.find(([id]) => id === leftTab) || LEFT_TABS[0];
+  leftHead.replaceChildren(
+    h('h2', {}, label),
+    h('button', { class: 'icon-btn small', title: 'Hide panel ([)', onclick: () => toggleLeft(false) }, icon('chevronLeft', 16)),
+  );
   leftBody.replaceChildren(({ build: buildTab, furnish: furnishTab, styles: stylesTab, materials: materialsTab })[leftTab]());
   leftBody.scrollTop = scroll;
+  document.querySelectorAll('#rail .rail-btn').forEach((b, i) => b.classList.toggle('active', LEFT_TABS[i]?.[0] === leftTab && prefs.leftOpen));
 }
 
-function toolBtn(tool, icon, label, key, opts) {
+function toolBtn(tool, ic, label, key, opts) {
   const active = editor.tool === tool && (!opts || Object.entries(opts).every(([k, v]) => editor.toolOpts[k] === v));
-  return h('button', { class: 'tool' + (active ? ' active' : ''), title: `${label} (${key})`, onclick: () => editor.setTool(tool, opts) }, h('span', { class: 'tool-icon' }, icon), h('span', {}, label));
+  return h('button', { class: 'tool' + (active ? ' active' : ''), title: `${label} (${key})`, onclick: () => editor.setTool(tool, opts) },
+    icon(ic, 18, 'tool-icon'), h('span', { class: 'tool-lbl' }, label), h('kbd', {}, key));
 }
 
 function buildTab() {
@@ -223,10 +312,10 @@ function buildTab() {
   return h('div', {},
     section('Tools',
       h('div', { class: 'tool-grid' },
-        toolBtn('select', '↖', 'Select', 'V'),
-        toolBtn('room', '▭', 'Room', 'B'),
-        toolBtn('wall', '╱', 'Wall', 'W'),
-        toolBtn('poly', '⬠', 'Polygon room', 'P'),
+        toolBtn('select', 'select', 'Select', 'V'),
+        toolBtn('room', 'room', 'Room', 'B'),
+        toolBtn('wall', 'wall', 'Wall', 'W'),
+        toolBtn('poly', 'poly', 'Polygon', 'P'),
       ),
       editor.tool === 'room' || editor.tool === 'poly' ? h('div', { class: 'tool-opts' },
         field('Room type', select(ROOM_TYPES, o.roomType, (v) => (o.roomType = v))),
@@ -376,9 +465,14 @@ function renderProps() {
   else if (sel.type === 'wall') body = wallProps(obj, sel);
   else if (sel.type === 'opening') body = openingProps(obj);
   else if (sel.type === 'item') body = itemProps(obj, sel);
-  const scroll = el.scrollTop;
-  el.replaceChildren(body);
-  el.scrollTop = scroll;
+  const prevBody = el.querySelector('.right-body');
+  const scroll = prevBody ? prevBody.scrollTop : 0;
+  const rb = h('div', { class: 'right-body' }, body);
+  el.replaceChildren(
+    h('div', { class: 'panel-head' }, h('h2', {}, 'Properties'),
+      h('button', { class: 'icon-btn small', title: 'Hide panel (])', onclick: () => toggleRight(false) }, icon('chevronRight', 16))),
+    rb);
+  rb.scrollTop = scroll;
   if (leftTab === 'materials') refreshLeft();
 }
 let liveT;
@@ -584,70 +678,115 @@ function itemProps(it, sel) {
 function buildToolbar3d() {
   const tb = document.getElementById('view-toolbar');
   const s = view.state;
-  const set = (patch) => { view.setState(patch); render(); };
-  const tempSwatch = h('span', { class: 'temp-swatch' });
+  // restore saved viewing preferences
+  view.setState({ ...(prefs.view || {}) });
+  const persist = () => savePrefs({ view: {
+    scenario: s.scenario, lights: s.lights, temp: s.temp, brightness: s.brightness, exposure: s.exposure, tone: s.tone,
+    scenery: s.scenery, sunAz: s.sunAz, ceilings: s.ceilings, shadows: s.shadows, cutaway: s.cutaway, doorAngle: s.doorAngle,
+  } });
+  const set = (patch) => { view.setState(patch); persist(); render(); };
   const hint = document.getElementById('walk-hint');
   view.onLock = () => hint.classList.add('locked');
   view.onUnlock = () => hint.classList.remove('locked');
 
-  function render() {
-    const [r, g, b] = kelvinToRGB(s.temp);
-    tempSwatch.style.background = `rgb(${r * 255 | 0},${g * 255 | 0},${b * 255 | 0})`;
-    tb.replaceChildren(
-      h('div', { class: 'tb-group' },
-        segmented([['orbit', '🛰 Orbit'], ['walk', '🚶 Walk']], s.mode, (v) => { view.setMode(v); hint.style.display = v === 'walk' ? '' : 'none'; render(); })),
-      h('div', { class: 'tb-group' },
-        segmented(Object.entries(SCENARIOS).map(([k, v]) => [k, { day: '☀️ ', golden: '🌇 ', overcast: '☁️ ', night: '🌙 ' }[k] + v.label]), s.scenario, (v) => set({ scenario: v }))),
-      h('div', { class: 'tb-group' },
-        h('span', { class: 'tb-label' }, 'Lights'),
-        segmented([['auto', 'Auto'], ['on', 'On'], ['off', 'Off']], s.lights, (v) => set({ lights: v }))),
-      h('div', { class: 'tb-group' },
-        tempSwatch,
-        h('input', { type: 'range', min: 2200, max: 6500, step: 100, value: s.temp, title: 'Bulb colour temperature', oninput: (e) => { s.temp = +e.target.value; view.applyLighting(); tempLabel.textContent = s.temp + ' K'; const [r2, g2, b2] = kelvinToRGB(s.temp); tempSwatch.style.background = `rgb(${r2 * 255 | 0},${g2 * 255 | 0},${b2 * 255 | 0})`; } }),
-        tempLabel,
-        ...[[2700, 'Warm'], [4000, 'Neutral'], [6000, 'Cool']].map(([k, l]) => h('button', { class: 'btn tiny' + (s.temp === k ? ' active' : ''), onclick: () => set({ temp: k }) }, l))),
-      h('div', { class: 'tb-group' },
-        h('button', { class: 'btn small', onclick: () => (more.hidden = !more.hidden) }, '⚙ More'),
-        h('button', { class: 'btn small', onclick: compare, title: 'Render this view under 4 lighting setups' }, '◐ Compare'),
-        h('button', { class: 'btn small', onclick: snapshot, title: 'Save a PNG of this view' }, '📸')),
+  const tempColor = (k) => { const [r, g, b] = kelvinToRGB(k); return `rgb(${r * 255 | 0},${g * 255 | 0},${b * 255 | 0})`; };
+
+  function lightingPanel() {
+    const box = h('div', { class: 'pop-body' });
+    const draw = () => {
+      const sw = h('span', { class: 'temp-swatch', style: { background: tempColor(s.temp), color: tempColor(s.temp) } });
+      const lbl = h('span', { class: 'mono' }, `${s.temp} K`);
+      box.replaceChildren(
+        h('div', { class: 'pop-title' }, 'Artificial lights'),
+        segmented([['auto', 'Auto'], ['on', 'On'], ['off', 'Off']], s.lights, (v) => { set({ lights: v }); draw(); }, 'full'),
+        h('div', { class: 'pop-row' }, h('span', { class: 'field-label' }, 'Colour temperature'), h('span', { class: 'row gap' }, sw, lbl)),
+        h('input', { type: 'range', class: 'temp-range', min: 2200, max: 6500, step: 100, value: s.temp, oninput: (e) => {
+          s.temp = +e.target.value; view.applyLighting(); lbl.textContent = `${s.temp} K`; sw.style.background = tempColor(s.temp); persist();
+        } }),
+        h('div', { class: 'chip-row' }, ...[[2700, 'Warm'], [3000, 'Soft'], [4000, 'Neutral'], [5000, 'Daylight'], [6000, 'Cool']].map(([k, l]) => h('button', {
+          class: 'chip' + (s.temp === k ? ' active' : ''), onclick: () => { set({ temp: k }); draw(); },
+        }, h('span', { class: 'dot', style: { background: tempColor(k) } }), l))),
+        rangeField('Brightness', s.brightness, 0.2, 3, 0.05, (v) => { s.brightness = v; view.applyLighting(); persist(); }, (v) => `${Math.round(v * 100)}%`),
+        h('div', { class: 'pop-sep' }),
+        h('div', { class: 'pop-title' }, 'Camera'),
+        rangeField('Exposure', s.exposure, 0.3, 2.5, 0.05, (v) => { s.exposure = v; view.applyLighting(); persist(); }, (v) => v.toFixed(2)),
+        field('Tone mapping', select({ neutral: 'Neutral (true colour)', aces: 'ACES filmic', agx: 'AgX', none: 'None' }, s.tone, (v) => set({ tone: v }))),
+      );
+    };
+    draw();
+    return box;
+  }
+
+  function scenePanel() {
+    const box = h('div', { class: 'pop-body' });
+    const draw = () => box.replaceChildren(
+      h('div', { class: 'pop-title' }, 'Surroundings'),
+      h('div', { class: 'scene-grid' }, ...Object.entries(SCENERIES).map(([k, sc]) => h('button', {
+        class: 'scene-card' + (s.scenery === k ? ' active' : ''),
+        onclick: () => { set({ scenery: k }); draw(); },
+        title: sc.desc,
+      }, h('span', { class: 'scene-art', style: { background: `linear-gradient(180deg, ${sc.swatch[0]} 0 55%, ${sc.swatch[1]} 55% 100%)` } }),
+      h('span', { class: 'scene-name' }, sc.label)))),
+      h('div', { class: 'pop-sep' }),
+      rangeField('Sun direction', s.sunAz, 0, 360, 5, (v) => { s.sunAz = v; view.applyLighting(); persist(); }, (v) => `${v}°`),
     );
-    tempLabel.textContent = s.temp + ' K';
-    more.replaceChildren(
-      rangeField('Light brightness', s.brightness, 0.2, 3, 0.05, (v) => { s.brightness = v; view.applyLighting(); }, (v) => `${Math.round(v * 100)}%`),
-      rangeField('Exposure', s.exposure, 0.3, 2.5, 0.05, (v) => { s.exposure = v; view.applyLighting(); }, (v) => v.toFixed(2)),
-      rangeField('Sun direction', s.sunAz, 0, 360, 5, (v) => { s.sunAz = v; view.applyLighting(); }, (v) => `${v}°`),
-      rangeField('Doors open', s.doorAngle, 0, 90, 5, (v) => view.setState({ doorAngle: v }), (v) => `${v}°`, true),
-      field('Tone mapping', select({ neutral: 'Neutral (true colour)', aces: 'ACES filmic', agx: 'AgX', none: 'None' }, s.tone, (v) => set({ tone: v }))),
+    draw();
+    return box;
+  }
+
+  function viewPanel() {
+    return h('div', { class: 'pop-body' },
+      h('div', { class: 'pop-title' }, 'Display'),
       field('Ceilings', select({ auto: 'Auto (hidden in orbit)', show: 'Always show', hide: 'Always hide' }, s.ceilings, (v) => set({ ceilings: v }))),
       h('label', { class: 'check-line' }, h('input', { type: 'checkbox', checked: s.cutaway, onchange: (e) => set({ cutaway: e.target.checked }) }), 'Cut walls at 1.2 m (orbit)'),
       h('label', { class: 'check-line' }, h('input', { type: 'checkbox', checked: s.shadows, onchange: (e) => set({ shadows: e.target.checked }) }), 'Shadows'),
-      h('button', { class: 'btn small', onclick: () => view.frameAll() }, 'Reset camera'),
+      rangeField('Doors open', s.doorAngle, 0, 90, 5, (v) => { view.setState({ doorAngle: v }); persist(); }, (v) => `${v}°`, true),
+      h('div', { class: 'pop-sep' }),
+      h('button', { class: 'btn small', onclick: () => { view.frameAll(); closePopover(); } }, icon('orbit', 15), ' Reset camera'),
     );
   }
-  const tempLabel = h('span', { class: 'tb-value' });
-  const more = h('div', { class: 'tb-more', hidden: true });
-  document.getElementById('view-pane').append(more);
+
+  const popBtn = (ic, label, panel, title) => {
+    const b = h('button', { class: 'tb-btn', title, onclick: () => popover(b, panel(), { align: 'end', width: 300, cls: 'tb-pop' }) },
+      icon(ic, 17), h('span', { class: 'lbl' }, label), icon('chevronDown', 13, 'chev'));
+    return b;
+  };
+
+  function render() {
+    tb.replaceChildren(
+      h('div', { class: 'tb-group' },
+        segmented([['orbit', 'Orbit', 'orbit'], ['walk', 'Walk', 'walk']], s.mode, (v) => {
+          view.setMode(v); hint.style.display = v === 'walk' ? '' : 'none'; render();
+        })),
+      h('div', { class: 'tb-group' },
+        segmented(Object.entries(SCENARIOS).map(([k, v]) => [k, v.label, { day: 'sun', golden: 'sunset', overcast: 'cloud', night: 'moon' }[k]]), s.scenario, (v) => set({ scenario: v }))),
+      h('div', { class: 'tb-fill' }),
+      h('div', { class: 'tb-group' },
+        popBtn('bulb', 'Lighting', lightingPanel, 'Lights, colour temperature, exposure'),
+        popBtn('mountain', 'Scene', scenePanel, 'Outdoor surroundings and sun direction'),
+        popBtn('eye', 'View', viewPanel, 'Ceilings, cut-away, shadows, doors'),
+        h('span', { class: 'tb-sep' }),
+        h('button', { class: 'tb-btn', title: 'Compare this view under 4 lighting setups', onclick: compare }, icon('compare', 17), h('span', { class: 'lbl' }, 'Compare')),
+        h('button', { class: 'tb-btn', title: 'Save a PNG snapshot', onclick: snapshotPNG }, icon('camera', 17))),
+    );
+  }
   render();
 
   async function compare() {
     const presets = [
-      { label: '☀️ Day', state: { scenario: 'day', lights: 'off' } },
-      { label: '🌇 Sunset + 2700 K', state: { scenario: 'golden', lights: 'on', temp: 2700 } },
-      { label: '🌙 Night · warm 2700 K', state: { scenario: 'night', lights: 'on', temp: 2700 } },
-      { label: '🌙 Night · cool 6000 K', state: { scenario: 'night', lights: 'on', temp: 6000 } },
+      { label: 'Day', state: { scenario: 'day', lights: 'off' } },
+      { label: 'Sunset · 2700 K', state: { scenario: 'golden', lights: 'on', temp: 2700 } },
+      { label: 'Night · warm 2700 K', state: { scenario: 'night', lights: 'on', temp: 2700 } },
+      { label: 'Night · cool 6000 K', state: { scenario: 'night', lights: 'on', temp: 6000 } },
     ];
     toast('Rendering lighting comparison…', 1200);
     const canvas = await view.compareLighting(presets);
     const img = h('img', { src: canvas.toDataURL('image/jpeg', 0.92), class: 'compare-img' });
     modal({
       title: 'Lighting comparison', wide: true,
-      body: h('div', {}, img, h('p', { class: 'muted small' }, 'Same camera and finishes under four lighting setups. Colours are rendered with neutral tone mapping by default for faithful hue.')),
+      body: h('div', {}, img, h('p', { class: 'muted small' }, 'Same camera and finishes under four lighting setups. Colours use neutral tone mapping by default for faithful hue.')),
       buttons: [{ label: 'Download', class: 'primary', onClick: () => { const a = h('a', { href: img.src, download: 'lighting-comparison.jpg' }); a.click(); } }],
     });
-  }
-  function snapshot() {
-    const a = h('a', { href: view.snapshot(), download: `${store.plan.name || 'view'}.png` });
-    a.click();
   }
 }
 
@@ -675,12 +814,12 @@ function rangeField(label, value, min, max, step, onInput, fmt, commitOnly = fal
 function select(options, value, onChange) {
   return h('select', { onchange: (e) => onChange(e.target.value) }, ...Object.entries(options).map(([k, v]) => h('option', { value: k, selected: String(k) === String(value) }, v)));
 }
-function segmented(options, value, onChange) {
-  const wrap = h('div', { class: 'seg' });
-  wrap.append(...options.map(([k, l]) => h('button', {
-    class: k === value ? 'active' : '', 'data-v': k,
+function segmented(options, value, onChange, cls = '') {
+  const wrap = h('div', { class: 'seg ' + cls });
+  wrap.append(...options.map(([k, l, ic]) => h('button', {
+    class: k === value ? 'active' : '', 'data-v': k, title: l,
     onclick: () => { wrap.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.v === k)); onChange(k); },
-  }, l)));
+  }, ic ? icon(ic, 16) : null, h('span', { class: 'lbl' }, l))));
   return wrap;
 }
 function slotRow(label, matId, { cat = 'all', apply, clear, inherited = false, focus = false, title } = {}) {

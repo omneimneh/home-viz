@@ -81,6 +81,39 @@ export const THEMES = [
     },
     slots: { cabinet: 'cab-sage', countertop: 'ct-carrara', wood: 'wood-walnut', fabric: 'fab-navy-velvet', accent: 'fab-stripe', metal: 'metal-brass', rug: 'rug-blue', bedding: 'fab-white', ceramic: 'ceramic-white' },
   },
+  {
+    id: 'coastal', name: 'Coastal', colors: ['#f4f2ec', '#b9cdc6', '#7d93a6', '#e2d9c8'],
+    rooms: {
+      living: { floorMat: 'whitewash-oak', wallMat: 'paint-chalk' },
+      kitchen: { floorMat: 'whitewash-oak', wallMat: 'paint-chalk', band: band('subway-long-white', 90, 150, 'counters') },
+      bedroom: { floorMat: 'carpet-cream', wallMat: 'paint-duck-egg' },
+      bathroom: { floorMat: 'pebble-mosaic', wallMat: 'paint-powder-blue', band: band('fish-white', 0, 140, 'all') },
+      other: { floorMat: 'whitewash-oak', wallMat: 'paint-chalk' },
+    },
+    slots: { cabinet: 'cab-dusty-blue', countertop: 'ct-quartz-calacatta', wood: 'wood-whitewash', fabric: 'fab-linen-white', accent: 'fab-stripe-green', metal: 'metal-nickel', rug: 'rug-dhurrie', bedding: 'fab-white', ceramic: 'ceramic-white' },
+  },
+  {
+    id: 'midcentury', name: 'Mid-century', colors: ['#f0dfa8', '#6e4a30', '#1f5c63', '#c08a2e'],
+    rooms: {
+      living: { floorMat: 'walnut-chevron', wallMat: 'paint-warm-white' },
+      kitchen: { floorMat: 'checker-terracotta', wallMat: 'paint-butter', band: band('zellige-mustard', 90, 150, 'counters') },
+      bedroom: { floorMat: 'walnut-planks', wallMat: 'fluted-walnut' },
+      bathroom: { floorMat: 'hex-sage', wallMat: 'paint-warm-white', band: band('square-sage-10', 0, 140, 'all') },
+      other: { floorMat: 'walnut-planks', wallMat: 'paint-warm-white' },
+    },
+    slots: { cabinet: 'wood-walnut', countertop: 'ct-white-quartz', wood: 'wood-walnut', fabric: 'fab-ochre-velvet', accent: 'fab-teal-velvet', metal: 'metal-brass', rug: 'rug-checker', bedding: 'fab-linen', ceramic: 'ceramic-white' },
+  },
+  {
+    id: 'farmhouse', name: 'Modern farmhouse', colors: ['#ebe3d2', '#a7784d', '#93a18a', '#2b2b2b'],
+    rooms: {
+      living: { floorMat: 'hickory-planks', wallMat: 'shaker-panels' },
+      kitchen: { floorMat: 'hickory-planks', wallMat: 'paint-alabaster', band: band('subway-cream', 90, 150, 'counters') },
+      bedroom: { floorMat: 'hickory-planks', wallMat: 'paint-pale-oak' },
+      bathroom: { floorMat: 'checker-bw', wallMat: 'paint-alabaster', band: band('beadboard', 0, 110, 'all') },
+      other: { floorMat: 'hickory-planks', wallMat: 'paint-alabaster' },
+    },
+    slots: { cabinet: 'cab-sage', countertop: 'ct-butcher', wood: 'wood-oak', fabric: 'fab-linen', accent: 'fab-gingham', metal: 'metal-black', rug: 'rug-moroccan-grey', bedding: 'fab-white', ceramic: 'ceramic-white' },
+  },
 ];
 
 const ALIASES = { dining: 'living', hall: 'living', office: 'bedroom' };

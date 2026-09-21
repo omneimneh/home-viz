@@ -169,7 +169,7 @@ class Store extends EventTarget {
 
   // ---------- persistence ----------
   autosave() {
-    try { localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(this.plan)); }
+    try { localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(this.plan)); this.emit('saved'); }
     catch (e) { console.warn('autosave failed (storage full?)', e); }
   }
   restore() {

@@ -16,6 +16,7 @@ import {
   wallLen, wallDir, wallNormal, wallSideRooms, resolveWallSide, wallExtensions, wallOpenings, wallHeight,
   resolveSlot, planBounds, roomAt,
 } from './plan/model.js';
+import { buildScenery, horizonColor } from './scenery.js';
 import { kelvinToRGB, polyArea, polyCentroid, projectOnSeg, debounce, clamp } from './util.js';
 
 RectAreaLightUniformsLib.init();
@@ -36,7 +37,7 @@ export class View3D {
     this.container = container;
     this.state = {
       scenario: 'day', sunAz: 215, lights: 'auto', temp: 3000, brightness: 1, exposure: 1, tone: 'neutral',
-      ceilings: 'auto', cutaway: false, doorAngle: 75, mode: 'orbit', shadows: true,
+      ceilings: 'auto', cutaway: false, doorAngle: 75, mode: 'orbit', shadows: true, scenery: 'garden',
     };
     this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: false });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -48,7 +49,7 @@ export class View3D {
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(55, 1, 0.05, 500);
+    this.camera = new THREE.PerspectiveCamera(55, 1, 0.05, 1200);
     this.camera.position.set(8, 12, 14);
 
     const pmrem = new THREE.PMREMGenerator(this.renderer);
@@ -99,14 +100,8 @@ export class View3D {
     this.interiorLights = this.pointPool;
     this.windowLights = this.rectPool;
 
-    const groundMat = getMaterial(LIB_BY_ID['grass']);
-    this.ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400).rotateX(-Math.PI / 2), groundMat);
-    const guv = this.ground.geometry.attributes.uv;
-    for (let i = 0; i < guv.count; i++) guv.setXY(i, guv.getX(i) * 400, guv.getY(i) * 400);
-    this.ground.position.y = -0.03;
-    this.ground.receiveShadow = true;
-    this.ground.userData.noPick = true;
-    this.scene.add(this.ground);
+    this.scenery = null; // outdoor surroundings, rebuilt when the kind or footprint changes
+    this.scene.fog = new THREE.Fog('#c9d8e6', 90, 520);
 
     this.houseGroup = new THREE.Group();
     this.scene.add(this.houseGroup);
@@ -234,6 +229,7 @@ export class View3D {
     for (const it of plan.items) this.buildItem(plan, it);
     this.buildRoomLights(plan);
     this.assignWindowLights();
+    this.ensureScenery(plan);
 
     this.applyLighting();
     this.applyCeilingVisibility();
@@ -451,7 +447,23 @@ export class View3D {
   }
 
   // ------------------------------------------------------------ lighting
+  ensureScenery(plan) {
+    const bb = planBounds(plan);
+    const key = `${this.state.scenery}|${Math.round(bb.x0 / 100)},${Math.round(bb.y0 / 100)},${Math.round(bb.x1 / 100)},${Math.round(bb.y1 / 100)}`;
+    if (this.scenery?.key === key) return;
+    if (this.scenery) { this.scene.remove(this.scenery.group); this.scenery.dispose(); }
+    this.scenery = buildScenery(this.state.scenery, bb);
+    this.scenery.key = key;
+    this.scene.add(this.scenery.group);
+    this.scenery.update(this.state.scenario);
+  }
+
   setState(patch) {
+    if ('scenery' in patch && patch.scenery !== this.state.scenery) {
+      this.state.scenery = patch.scenery;
+      if (store.plan) this.ensureScenery(store.plan);
+      this.renderer.shadowMap.needsUpdate = true;
+    }
     const needsRebuild = ['cutaway', 'doorAngle', 'shadows'].some((k) => k in patch && patch[k] !== this.state[k]);
     Object.assign(this.state, patch);
     if (needsRebuild) this.rebuild();
@@ -490,13 +502,18 @@ export class View3D {
     this.hemi.groundColor.set(sc.hemiGround);
     this.hemi.intensity = sc.hemi;
 
-    this.sky.visible = sc.sky;
-    if (sc.sky) {
+    const studio = s.scenery === 'studio';
+    this.sky.visible = sc.sky && !studio;
+    if (this.sky.visible) {
       this.sky.material.uniforms.sunPosition.value.copy(dir);
       this.scene.background = null;
     } else {
-      this.scene.background = new THREE.Color(sc.bg);
+      this.scene.background = new THREE.Color(studio ? horizonColor('studio', s.scenario) : sc.bg);
     }
+    this.scene.fog.color.set(horizonColor(s.scenery, s.scenario));
+    this.scene.fog.near = studio ? 60 : 90;
+    this.scene.fog.far = studio ? 260 : 520;
+    this.scenery?.update(s.scenario);
 
     for (const wl of this.windowLights || []) {
       wl.color.setRGB(...kelvinToRGB(sc.winK));

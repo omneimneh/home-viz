@@ -1,8 +1,10 @@
+import { registerMoreMaterials } from './library_more.js';
+
 // Built-in material presets. Sizes are in cm, grout in mm.
 // cats: floor | wall | tile | counter | cabinet | wood | fabric | metal | ceramic | ceiling | rug | misc
 
 export const CATEGORIES = [
-  ['all', 'All'], ['floor', 'Floors'], ['wall', 'Wall finishes'], ['tile', 'Wall tiles'], ['counter', 'Countertops'],
+  ['all', 'All'], ['floor', 'Floors'], ['carpet', 'Carpets'], ['wall', 'Wall finishes'], ['tile', 'Wall tiles'], ['counter', 'Countertops'],
   ['cabinet', 'Cabinet fronts'], ['wood', 'Wood'], ['fabric', 'Fabrics'], ['rug', 'Rugs'], ['metal', 'Metals'],
   ['ceramic', 'Ceramic & glass'], ['ceiling', 'Ceilings'], ['custom', 'My materials'],
 ];
@@ -193,6 +195,8 @@ M('art-abstract', 'Abstract print', ['misc'], 'motif', { tileW: 60, grout: 0, co
 M('exterior-render', 'Exterior render', ['wall'], 'slab', { tileW: 200, tileH: 200, colors: ['#e7e2d8'], surface: 'concrete' }, { rough: 0.95 });
 M('wall-cut', 'Wall section', ['misc'], 'solid', { colors: ['#4a4a4d'], grain: 0 }, { rough: 1 });
 M('grass', 'Lawn', ['misc'], 'slab', { tileW: 100, tileH: 100, colors: ['#5d7a45'], surface: 'speckle', chipColors: ['#4a6636', '#6f8c52', '#3f5a2e'], density: 3 }, { rough: 1 });
+
+registerMoreMaterials(M);
 
 export const LIBRARY = L;
 export const LIB_BY_ID = Object.fromEntries(L.map((m) => [m.id, m]));

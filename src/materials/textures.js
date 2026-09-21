@@ -83,36 +83,52 @@ export function getThumb(def, size = 96) {
   return rec;
 }
 
-/** Lazily-rendered thumbnail <img>: rendering happens in idle time to keep the UI snappy. */
+/** Lazily-rendered thumbnail <img>: rendered in idle time, and only once it scrolls into view. */
 const queue = [];
 let scheduled = false;
+function pump() {
+  if (scheduled) return;
+  scheduled = true;
+  const run = () => {
+    const t0 = performance.now();
+    while (queue.length && performance.now() - t0 < 16) {
+      const [el, d, s] = queue.shift();
+      if (!el.isConnected) continue; // panel was re-rendered
+      try {
+        const rec = getThumb(d, s);
+        el.src = rec.url;
+        if (rec.pending) rec.pending.then(() => { el.src = getThumb(d, s).url; });
+      } catch (e) { console.warn('thumb failed', d.id, e); }
+    }
+    if (queue.length) setTimeout(run, 0);
+    else scheduled = false;
+  };
+  setTimeout(run, 0);
+}
+const pendingByEl = new WeakMap();
+const io = typeof IntersectionObserver !== 'undefined'
+  ? new IntersectionObserver((entries) => {
+    for (const e of entries) {
+      if (!e.isIntersecting) continue;
+      io.unobserve(e.target);
+      const job = pendingByEl.get(e.target);
+      if (job) { queue.push(job); pendingByEl.delete(e.target); }
+    }
+    pump();
+  }, { rootMargin: '300px' })
+  : null;
+
 export function thumbImg(def, size = 96, cls = 'thumb') {
   const img = document.createElement('img');
   img.className = cls;
   img.alt = def?.name || '';
   img.width = img.height = size;
+  img.decoding = 'async';
   if (!def) return img;
   const key = defKey(def) + ':' + size;
   const hit = thumbCache.get(key);
   if (hit) { img.src = hit.url; return img; }
-  queue.push([img, def, size]);
-  if (!scheduled) {
-    scheduled = true;
-    const run = () => {
-      const t0 = performance.now();
-      while (queue.length && performance.now() - t0 < 16) {
-        const [el, d, s] = queue.shift();
-        if (!el.isConnected) continue; // panel was re-rendered
-        try {
-          const rec = getThumb(d, s);
-          el.src = rec.url;
-          if (rec.pending) rec.pending.then(() => { el.src = getThumb(d, s).url; });
-        } catch (e) { console.warn('thumb failed', d.id, e); }
-      }
-      if (queue.length) setTimeout(run, 0);
-      else scheduled = false;
-    };
-    setTimeout(run, 0);
-  }
+  if (io) { pendingByEl.set(img, [img, def, size]); io.observe(img); }
+  else { queue.push([img, def, size]); pump(); }
   return img;
 }
