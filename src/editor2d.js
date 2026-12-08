@@ -37,10 +37,11 @@ function avgColor(def) {
   if (avgCache.has(key)) return avgCache.get(key);
   let col = def.params?.colors?.[0] || '#dddddd';
   try {
-    const r = renderPattern(def, 64, { noBump: true, maxPpc: 1, noGrain: true });
+    // CPU-backed canvases: reading one pixel back from a GPU canvas stalls the page
+    const r = renderPattern(def, 64, { noBump: true, maxPpc: 1, noGrain: true, readback: true });
     const c = document.createElement('canvas');
     c.width = c.height = 1;
-    const x = c.getContext('2d');
+    const x = c.getContext('2d', { willReadFrequently: true });
     x.drawImage(r.canvas, 0, 0, 1, 1);
     const d = x.getImageData(0, 0, 1, 1).data;
     col = `rgb(${d[0]},${d[1]},${d[2]})`;

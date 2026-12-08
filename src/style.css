@@ -144,6 +144,16 @@ body.resizing canvas { pointer-events: none; }
 #plan-pane canvas { display: block; outline: none; touch-action: none; }
 #view3d { position: absolute; inset: 0; }
 #view3d canvas { display: block; }
+#view-loading {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 10px;
+  color: rgba(255, 255, 255, 0.78); font-size: 13px; font-weight: 500; pointer-events: none; z-index: 1;
+}
+#view-loading .spinner {
+  width: 18px; height: 18px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.2); border-top-color: rgba(255, 255, 255, 0.85);
+  animation: view-spin 0.8s linear infinite;
+}
+@keyframes view-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { #view-loading .spinner { animation: none; } }
 
 /* status bar */
 #statusbar {

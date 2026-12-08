@@ -766,7 +766,10 @@ export function renderPattern(def, maxPx = 1024, opts = {}) {
   const sx = cw / g.w, sy = ch / g.h;
   const canvas = document.createElement('canvas');
   canvas.width = cw; canvas.height = ch;
-  const ctx = canvas.getContext('2d');
+  const grain = p.grain > 0 && !opts.noGrain;
+  // Grain (and opts.readback callers) read the pixels back; on a GPU-backed
+  // canvas that stalls for up to hundreds of ms, so those stay in CPU memory.
+  const ctx = canvas.getContext('2d', { willReadFrequently: grain || !!opts.readback });
   ctx.setTransform(sx, 0, 0, sy, 0, 0);
   const groutMM = g.grout ?? p.grout;
   const groutCm = groutMM / 10;
@@ -826,7 +829,7 @@ export function renderPattern(def, maxPx = 1024, opts = {}) {
         ctx.restore();
       }
 
-  if (p.grain > 0 && !opts.noGrain) addGrain(ctx, cw, ch, p.grain, def.pattern === 'solid' ? 7 : 3);
+  if (grain) addGrain(ctx, cw, ch, p.grain, def.pattern === 'solid' ? 7 : 3);
 
   // bump map: grout recessed, tiles raised
   let bump = null;

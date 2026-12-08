@@ -21,6 +21,16 @@ import { kelvinToRGB, polyArea, polyCentroid, projectOnSeg, debounce, clamp } fr
 
 RectAreaLightUniformsLib.init();
 
+// three.js unrolls the rect-area light loop, pasting the whole LTC evaluation
+// once per window light. With the 10-light pool that doubles shader compile
+// time, and on Direct3D (ANGLE) each lit program took 3-4 s to compile. The
+// loop needs no constant index (no sampler arrays), so keep it a real loop;
+// the result is identical.
+THREE.ShaderChunk.lights_fragment_begin = THREE.ShaderChunk.lights_fragment_begin.replace(
+  /(RectAreaLight rectAreaLight;\s*)#pragma unroll_loop_start([\s\S]*?)#pragma unroll_loop_end/,
+  '$1$2',
+);
+
 export const SCENARIOS = {
   day: { label: 'Day', sunElev: 48, sunInt: 3.2, sunK: 5800, hemiSky: '#cfe0ff', hemiGround: '#9a8f80', hemi: 0.75, env: 0.45, win: 1.0, winK: 7000, sky: true, autoLights: false, exposure: 1.0 },
   golden: { label: 'Sunset', sunElev: 7, sunInt: 2.4, sunK: 2300, hemiSky: '#f4b58e', hemiGround: '#6a5040', hemi: 0.32, env: 0.22, win: 0.5, winK: 3200, sky: true, autoLights: true, exposure: 1.1 },
@@ -132,9 +142,13 @@ export class View3D {
     this.resize();
 
     this.rebuildSoon = debounce(() => this.rebuild(), 60);
-    store.on('change', () => this.rebuildSoon());
+    store.on('change', () => { if (this.started) this.rebuildSoon(); });
     store.on('select', () => this.updateSelection());
-    store.on('load', () => { this.rebuild(); this.frameAll(); });
+    store.on('load', () => { this.framePending = true; if (this.started) this.rebuildSoon(); });
+    // The first build (procedural textures, geometry) is heavy: run it once,
+    // after the page has painted, so the 2D plan and the loading indicator show
+    // first. Two frames: the first one's layout resizes (and clears) the plan canvas.
+    requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => { this.started = true; this.rebuild(); })));
     onTextureUpdate(() => { this.needsRender = true; this.renderer.shadowMap.needsUpdate = true; });
 
     this.applyLighting();
@@ -225,6 +239,10 @@ export class View3D {
       if (o.kind === 'window') this.addWindowLight(plan, w, o, off);
     }
 
+    // Start compiling the shell's shaders now (non-blocking with parallel
+    // compile) so the GPU driver works on them while the furniture is built.
+    if (!this.ready) this.renderer.compile(this.houseGroup, this.camera, this.scene);
+
     // items
     for (const it of plan.items) this.buildItem(plan, it);
     this.buildRoomLights(plan);
@@ -236,6 +254,29 @@ export class View3D {
     this.updateSelection();
     this.renderer.shadowMap.needsUpdate = true;
     this.needsRender = true;
+    if (this.framePending) { this.framePending = false; this.frameAll(); }
+    this.warmUp();
+  }
+
+  /**
+   * Compile any new shader programs before drawing with them. With
+   * KHR_parallel_shader_compile the driver compiles on background threads, so
+   * the page stays responsive instead of blocking inside the first render.
+   * Rendering pauses (keeping the last frame) until the programs are ready.
+   */
+  warmUp() {
+    if (this.warming) { this.warmAgain = true; return; }
+    this.warming = true;
+    this.renderer.compileAsync(this.scene, this.camera)
+      .catch((e) => console.warn('shader warm-up failed', e))
+      .then(() => {
+        this.warming = false;
+        if (this.warmAgain) { this.warmAgain = false; this.warmUp(); return; }
+        this.ready = true;
+        this.renderer.shadowMap.needsUpdate = true;
+        this.needsRender = true;
+        document.getElementById('view-loading')?.remove();
+      });
   }
 
   buildWall(plan, w, cut) {
@@ -722,6 +763,7 @@ export class View3D {
     const dt = Math.min(0.05, this.clock.getDelta());
     if (this.state.mode === 'walk') this.walkStep(dt);
     else this.orbit.update();
+    if (!this.ready || this.warming) return;
     if (this.needsRender || this.state.mode === 'walk') {
       this.renderer.render(this.scene, this.camera);
       this.needsRender = false;
